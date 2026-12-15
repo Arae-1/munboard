@@ -80,6 +80,8 @@ pub enum ApiError {
     InvalidHeader(#[from] reqwest::header::InvalidHeaderValue),
     #[error("Invalid sort token")]
     InvalidSort,
+    #[error("Similarity threshold must be between 0.0 and 1.0")]
+    InvalidSimilarityThreshold,
     InvalidTime(#[from] crate::search::TimeParsingError),
     #[error("Upload token is invalid")]
     InvalidUploadToken,
@@ -170,6 +172,7 @@ impl ApiError {
             | Self::InvalidEmail(_)
             | Self::InvalidEmailAddress(_)
             | Self::InvalidSort
+            | Self::InvalidSimilarityThreshold
             | Self::InvalidTime(_)
             | Self::InvalidUploadToken
             | Self::InvalidUserRank
@@ -224,6 +227,7 @@ impl ApiError {
             Self::InvalidHeader(_) => "Invalid Header",
             Self::InvalidMagicBytes(_) => "Invalid Magic Bytes",
             Self::InvalidSort => "Invalid Sort",
+            Self::InvalidSimilarityThreshold => "Invalid Similarity Threshold",
             Self::InvalidTime(_) => "Invalid Time",
             Self::InvalidUploadToken => "Invalid Upload Token",
             Self::InvalidUserRank => "Invalid User Rank",

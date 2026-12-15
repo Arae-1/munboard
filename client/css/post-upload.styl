@@ -15,10 +15,12 @@ $cancel-button-color = tomato
         &.inactive .skip-duplicates
         &.inactive .always-upload-similar
         &.inactive .pause-remain-on-error
+        &.inactive .similarity-threshold
         &.uploading input[type=submit],
         &.uploading .skip-duplicates,
         &.uploading .always-upload-similar
         &.uploading .pause-remain-on-error
+        &.uploading .similarity-threshold
         &:not(.uploading) .cancel
             display: none
 
@@ -30,24 +32,29 @@ $cancel-button-color = tomato
             small
                 font-size: 60%
 
-    input[type=submit]
+    .control-strip
+        display: flex
+        flex-wrap: wrap
+        align-items: center
+        gap: 0.75em 1.25em
         margin-top: 1em
 
     .cancel
-        margin-top: 1em
         background: $cancel-button-color
         border-color: $cancel-button-color
         &:focus
             border: 2px solid $text-color
 
-    .skip-duplicates
-        margin-left: 1em
+    .similarity-threshold
+        white-space: nowrap
 
-    .always-upload-similar
-        margin-left: 1em
+        label
+            display: inline-flex
+            align-items: center
+            gap: 0.4em
 
-    .pause-remain-on-error
-        margin-left: 1em
+        input[type=number]
+            width: 4em
 
     form>.messages
         margin-top: 1em

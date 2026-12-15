@@ -21,6 +21,7 @@ const defaultSettings = {
     darkTheme: true,
     postFlow: false,
     accentColor: "#BC3736",
+    similarityThreshold: null,
 };
 
 class Settings extends events.EventTarget {

@@ -201,6 +201,13 @@ class Api extends events.EventTarget {
         return remoteConfig.customFieldDefaultColor || "#888888";
     }
 
+    getPostSimilarityThreshold() {
+        return remoteConfig &&
+            typeof remoteConfig.postSimilarityThreshold === "number"
+            ? remoteConfig.postSimilarityThreshold
+            : null;
+    }
+
     hasPrivilege(lookup) {
         let minViableRank = null;
         for (let p of Object.keys(remoteConfig.privileges)) {

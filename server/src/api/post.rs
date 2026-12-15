@@ -459,6 +459,16 @@ async fn feature(
         .map(Json)
 }
 
+fn resolve_similarity_threshold(requested: Option<f64>, default: f64) -> ApiResult<f64> {
+    match requested {
+        Some(threshold) if !threshold.is_finite() || !(0.0..=1.0).contains(&threshold) => {
+            Err(ApiError::InvalidSimilarityThreshold)
+        }
+        Some(threshold) => Ok(threshold),
+        None => Ok(default),
+    }
+}
+
 async fn reverse_search_impl(
     ctx: Ctx,
     params: ResourceParams<Field>,
@@ -470,6 +480,10 @@ async fn reverse_search_impl(
         // Downloading from a URL is gated by the downloader privilege.
         ctx.verify_privilege(Action::UploadUseDownloader)?;
     }
+
+    let similarity_threshold =
+        resolve_similarity_threshold(body.similarity_threshold, ctx.config.post_similarity_threshold)?;
+    let distance_threshold = 1.0 - similarity_threshold;
 
     let content =
         Content::new(body.content_token, body.content_url).ok_or(ApiError::MissingContent(ResourceType::Post))?;
@@ -500,7 +514,6 @@ async fn reverse_search_impl(
                 .filter(|post_signature| Some(post_signature.post_id) != exact_post.as_ref().map(|post| post.id))
                 .filter_map(|post_signature| {
                     let distance = signature::distance(&content_signature_cache, &post_signature.signature);
-                    let distance_threshold = 1.0 - ctx.config.post_similarity_threshold;
                     (distance < distance_threshold).then_some((post_signature.post_id, distance))
                 })
                 .collect();
@@ -523,7 +536,7 @@ async fn reverse_search_impl(
 }
 
 /// Request body for reverse image search.
-#[derive(Deserialize, ToSchema)]
+#[derive(Default, Deserialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
 struct ReverseSearchBody {
     /// Token referencing previously uploaded content.
@@ -531,6 +544,9 @@ struct ReverseSearchBody {
     content_token: Option<UploadToken>,
     /// URL to fetch image content from.
     content_url: Option<Url>,
+    /// Minimum visual similarity score in the range [0.0, 1.0].
+    #[schema(minimum = 0.0, maximum = 1.0)]
+    similarity_threshold: Option<f64>,
 }
 
 /// A post with its visual similarity distance.
@@ -569,6 +585,7 @@ struct ReverseSearchResponse {
         (status = 200, body = ReverseSearchResponse),
         (status = 400, description = "Reverse search content is missing"),
         (status = 403, description = "Privileges are too low"),
+        (status = 422, description = "Similarity threshold is invalid"),
     ),
 )]
 async fn reverse_search(
@@ -582,16 +599,17 @@ async fn reverse_search(
         JsonOrMultipart::Json(payload) => reverse_search_impl(ctx, params, payload).await,
         JsonOrMultipart::Multipart(payload) => {
             let decoded_body = upload::extract(&ctx.config, payload, [PartName::Content]).await?;
-            let reverse_search_body = if let [Some(content_token)] = decoded_body.files {
-                ReverseSearchBody {
-                    content_token: Some(content_token),
-                    content_url: None,
-                }
-            } else if let Some(metadata) = decoded_body.metadata {
+            let [content_token] = decoded_body.files;
+            let mut reverse_search_body = if let Some(metadata) = decoded_body.metadata {
                 serde_json::from_slice(&metadata)?
+            } else if content_token.is_some() {
+                ReverseSearchBody::default()
             } else {
                 return Err(ApiError::MissingFormData);
             };
+            if let Some(content_token) = content_token {
+                reverse_search_body.content_token = Some(content_token);
+            }
             reverse_search_impl(ctx, params, reverse_search_body).await
         }
     }
@@ -1509,6 +1527,33 @@ mod test {
     async fn reverse_search() -> ApiResult<()> {
         simulate_upload("1_pixel.png", "upload_for_reverse_search.png")?;
         verify_response(&format!("POST /posts/reverse-search/?{FIELDS}"), "post/reverse_search").await
+    }
+
+    #[test]
+    fn reverse_search_body_deserializes_similarity_threshold() {
+        let with_threshold: super::ReverseSearchBody = serde_json::from_str(
+            r#"{"contentUrl":"https://example.com/image.png","similarityThreshold":0.85}"#,
+        )
+        .unwrap();
+        assert_eq!(with_threshold.similarity_threshold, Some(0.85));
+
+        let without_threshold: super::ReverseSearchBody =
+            serde_json::from_str(r#"{"contentUrl":"https://example.com/image.png"}"#).unwrap();
+        assert_eq!(without_threshold.similarity_threshold, None);
+    }
+
+    #[test]
+    fn reverse_search_similarity_threshold_validation() {
+        assert_eq!(super::resolve_similarity_threshold(None, 0.55).unwrap(), 0.55);
+        assert_eq!(super::resolve_similarity_threshold(Some(0.0), 0.55).unwrap(), 0.0);
+        assert_eq!(super::resolve_similarity_threshold(Some(0.55), 0.55).unwrap(), 0.55);
+        assert_eq!(super::resolve_similarity_threshold(Some(1.0), 0.55).unwrap(), 1.0);
+
+        for invalid in [-0.01, 1.01, f64::NAN, f64::INFINITY, f64::NEG_INFINITY] {
+            let err = super::resolve_similarity_threshold(Some(invalid), 0.55).unwrap_err();
+            assert!(matches!(err, crate::api::error::ApiError::InvalidSimilarityThreshold));
+            assert_eq!(err.status_code(), axum::http::StatusCode::UNPROCESSABLE_ENTITY);
+        }
     }
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 1)]

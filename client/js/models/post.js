@@ -223,10 +223,17 @@ class Post extends events.EventTarget {
         return ret;
     }
 
-    static reverseSearch(content) {
+    static reverseSearch(content, similarityThreshold) {
+        const data = {};
+        if (
+            typeof similarityThreshold === "number" &&
+            !Number.isNaN(similarityThreshold)
+        ) {
+            data.similarityThreshold = similarityThreshold;
+        }
         let apiPromise = api.post(
             uri.formatApiLink("posts", "reverse-search"),
-            {},
+            data,
             { content: content }
         );
         let returnedPromise = apiPromise.then((response) => {

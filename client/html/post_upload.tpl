@@ -29,6 +29,14 @@
                 }) %>
             </span>
 
+            <span class='similarity-threshold'>
+                <label>
+                    Similarity threshold
+                    <input type='number' name='similarity-threshold' min='0' max='100' step='1' value='<%= ctx.similarityThreshold %>'/>
+                    <span class='unit'>%</span>
+                </label>
+            </span>
+
             <input type='button' value='Cancel' class='cancel'/>
         </div>
 
