@@ -8,8 +8,13 @@ const progress = require("../util/progress.js");
 const topNavigation = require("../models/top_navigation.js");
 const Post = require("../models/post.js");
 const Tag = require("../models/tag.js");
+const TagList = require("../models/tag_list.js");
 const PostUploadView = require("../views/post_upload_view.js");
 const EmptyView = require("../views/empty_view.js");
+
+const suggestionPollInterval = 3000;
+const suggestionPollLimit = 100;
+const suggestionLookupBatch = 20;
 
 const genericErrorMessage =
     "One or more posts needs your attention; " +
@@ -31,10 +36,12 @@ class PostUploadController {
             canUploadAnonymously: api.hasPrivilege("post_create_anonymous"),
             canViewPosts: api.hasPrivilege("post_view"),
             enableSafety: api.safetyEnabled(),
+            canSuggestTags: api.canSuggestTags(),
         });
         this._view.addEventListener("change", (e) => this._evtChange(e));
         this._view.addEventListener("submit", (e) => this._evtSubmit(e));
         this._view.addEventListener("cancel", (e) => this._evtCancel(e));
+        this._view.addEventListener("suggest", (e) => this._evtSuggest(e));
     }
 
     _evtChange(e) {
@@ -186,6 +193,121 @@ class PostUploadController {
                     return Promise.reject(error);
                 }
             );
+    }
+
+    _evtSuggest(e) {
+        const uploadable = e.detail.uploadable;
+        if (uploadable.suggestion && uploadable.suggestion.state === "queued") {
+            return;
+        }
+        uploadable.suggestion = { state: "queued" };
+        this._view.updateSuggestion(uploadable);
+        Post.suggestTags(uploadable.url || uploadable.file, uploadable.url)
+            .then((response) => this._awaitSuggestion(uploadable, response, 0))
+            .then((response) => this._describeSuggestion(response))
+            .then(
+                (suggestion) => {
+                    uploadable.suggestion = suggestion;
+                },
+                (error) => {
+                    uploadable.suggestion = {
+                        state: "failed",
+                        error: error.message,
+                    };
+                }
+            )
+            .then(() => this._view.updateSuggestion(uploadable));
+    }
+
+    _awaitSuggestion(uploadable, response, attempt) {
+        if (response.state === "failed") {
+            return Promise.reject(
+                new Error(response.error || "the tagger gave no answer")
+            );
+        }
+        if (response.state !== "queued") {
+            return Promise.resolve(response);
+        }
+        if (attempt >= suggestionPollLimit) {
+            return Promise.reject(new Error("the tagger took too long"));
+        }
+        if (!uploadable.rowNode || !uploadable.rowNode.isConnected) {
+            return Promise.reject(new Error("the upload was removed"));
+        }
+        uploadable.suggestion = { state: "queued", ahead: response.ahead };
+        this._view.updateSuggestion(uploadable);
+        return new Promise((resolve) =>
+            setTimeout(resolve, suggestionPollInterval)
+        )
+            .then(() => Post.getTagSuggestion(response.id))
+            .then((next) =>
+                this._awaitSuggestion(uploadable, next, attempt + 1)
+            );
+    }
+
+    _describeSuggestion(response) {
+        const wanted = new Map();
+        for (let [list, unsure] of [
+            [response.tags, false],
+            [response.maybe, true],
+        ]) {
+            for (let tag of list) {
+                if (!wanted.has(tag.name.toLowerCase())) {
+                    wanted.set(tag.name.toLowerCase(), {
+                        name: tag.name,
+                        unsure: unsure,
+                    });
+                }
+            }
+        }
+
+        const names = [...wanted.values()].map((tag) => tag.name);
+        const batches = [];
+        for (let i = 0; i < names.length; i += suggestionLookupBatch) {
+            batches.push(names.slice(i, i + suggestionLookupBatch));
+        }
+        const known = new Map();
+        return batches
+            .reduce(
+                (promise, batch) =>
+                    promise
+                        .then(() =>
+                            TagList.search(
+                                batch.map(misc.escapeSearchTerm).join(","),
+                                0,
+                                100,
+                                ["names", "category"],
+                                { noProgress: true }
+                            )
+                        )
+                        .then((found) => {
+                            for (let tag of found.results) {
+                                for (let name of tag.names) {
+                                    known.set(name.toLowerCase(), tag);
+                                }
+                            }
+                        }),
+                Promise.resolve()
+            )
+            .then(() => ({
+                state: "done",
+                scene: response.scene,
+                wanted: response.wanted,
+                tags: [...wanted.entries()].map(([key, tag]) => {
+                    const match = known.get(key);
+                    return {
+                        name: match ? match.names[0] : tag.name,
+                        category: match ? match.category : null,
+                        className: misc.makeCssName(
+                            match ? match.category : "unknown",
+                            "tag"
+                        ),
+                        exists: !!match,
+                        unsure: tag.unsure,
+                        accepted: !tag.unsure,
+                    };
+                }),
+            }));
     }
 
     _uploadableToPost(uploadable) {

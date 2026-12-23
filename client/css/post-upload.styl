@@ -138,6 +138,74 @@ $cancel-button-color = tomato
                         display: inline-block
                         margin: 0 1em 0 0
 
+                    .suggested-tags
+                        margin-top: 0.6em
+
+                        .suggestion-status
+                            margin-right: 0.6em
+
+                        .suggestion-scene, .suggestion-hint
+                            margin: 0.4em 0
+                            font-size: 90%
+                            opacity: 0.75
+
+                        .suggested-tags-list
+                            list-style-type: none
+                            margin: 0.5em 0
+                            padding: 0
+                            display: flex
+                            flex-wrap: wrap
+                            gap: 0.35em
+
+                            li
+                                max-width: 100%
+
+                        .suggested-tag
+                            display: inline-flex
+                            align-items: center
+                            gap: 0.35em
+                            padding: 0.15em 0.6em
+                            border: 1px solid currentColor
+                            border-radius: 3px
+                            cursor: pointer
+                            line-height: 1.5
+                            opacity: 0.45
+                            user-select: none
+                            max-width: 100%
+                            box-sizing: border-box
+                            overflow-wrap: anywhere
+                            position: relative
+
+                            &::before
+                                content: '+'
+                                width: 0.9em
+                                text-align: center
+
+                            &:has(input:checked)
+                                opacity: 1
+                                background: rgba(128, 128, 128, 0.2)
+
+                                &::before
+                                    content: '\2713'
+
+                            &:has(input:focus-visible)
+                                outline: 2px solid currentColor
+                                outline-offset: 1px
+
+                            &.unsure
+                                border-style: dashed
+
+                            input
+                                position: absolute
+                                opacity: 0
+                                width: 0
+                                height: 0
+                                margin: 0
+
+                            .suggested-tag-note
+                                font-size: 80%
+                                opacity: 0.75
+
                     .messages
                         margin-top: 1em
                         .message:last-child
