@@ -77,6 +77,7 @@ post_height   = 300
 # [tag_suggestions]
 # url   = # example: "https://tagger.example.com/api/suggest"
 # token = # the token the tagging service issued to this site
+# user_daily_limit = 50 # suggestions each user may ask for in 24 hours, 0 for no limit
 
 # Preferences that are automatically applied to anonymous users
 [anonymous_preferences]

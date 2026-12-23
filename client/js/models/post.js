@@ -249,10 +249,10 @@ class Post extends events.EventTarget {
         return returnedPromise;
     }
 
-    static suggestTags(content) {
+    static suggestTags(content, source) {
         return api.post(
             uri.formatApiLink("tag-suggestions"),
-            {},
+            source ? { source: source } : {},
             { content: content },
             { noProgress: true }
         );

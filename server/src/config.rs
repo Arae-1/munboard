@@ -86,6 +86,9 @@ pub struct TagSuggestionConfig {
     pub url: Url,
     /// Bearer token the tagging service issued to this site.
     pub token: SmallString,
+    /// Number of suggestions each user may ask for within 24 hours. Zero means no limit.
+    #[serde(default = "default_user_daily_limit")]
+    pub user_daily_limit: usize,
 }
 
 #[derive(Deserialize)]
@@ -391,6 +394,10 @@ impl Config {
 
 fn default_token_encryption_secret() -> SmallString {
     SmallString::new("change")
+}
+
+fn default_user_daily_limit() -> usize {
+    50
 }
 
 fn default_rate_limit_max_failures() -> usize {

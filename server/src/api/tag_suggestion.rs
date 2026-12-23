@@ -13,7 +13,9 @@ use image::codecs::jpeg::JpegEncoder;
 use image::imageops::FilterType;
 use reqwest::{Client, Response, StatusCode, redirect};
 use serde::{Deserialize, Serialize};
-use std::time::Duration;
+use std::collections::HashMap;
+use std::sync::{LazyLock, Mutex, MutexGuard};
+use std::time::{Duration, Instant};
 use utoipa::ToSchema;
 use utoipa_axum::router::OpenApiRouter;
 use utoipa_axum::routes;
@@ -23,6 +25,13 @@ use uuid::Uuid;
 const MAX_EDGE: u32 = 1568;
 const JPEG_QUALITY: u8 = 85;
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(30);
+const LIMIT_WINDOW: Duration = Duration::from_secs(24 * 60 * 60);
+
+type UsageMap = HashMap<Option<i64>, Vec<Instant>>;
+
+/// When each user asked for suggestions within the last [`LIMIT_WINDOW`], keyed by user id.
+/// Held in memory, so a server restart clears it.
+static USAGE: LazyLock<Mutex<UsageMap>> = LazyLock::new(|| Mutex::new(HashMap::new()));
 
 pub fn routes(config: &Config) -> OpenApiRouter<AppState> {
     OpenApiRouter::new()
@@ -123,6 +132,48 @@ fn settings(config: &Config) -> ApiResult<&TagSuggestionConfig> {
         .ok_or_else(|| unavailable("this site has no tagging service"))
 }
 
+fn usage() -> MutexGuard<'static, UsageMap> {
+    USAGE.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
+}
+
+/// Counts one request against `user`, or returns how long until they may ask again.
+fn take(usage: &mut UsageMap, user: Option<i64>, limit: usize, now: Instant) -> Result<(), Duration> {
+    if limit == 0 {
+        return Ok(());
+    }
+    usage.retain(|_, times| {
+        times.retain(|&time| now.saturating_duration_since(time) < LIMIT_WINDOW);
+        !times.is_empty()
+    });
+    let times = usage.entry(user).or_default();
+    if times.len() >= limit {
+        // The request that has to expire before the user is back under the limit
+        let blocking = times[times.len() - limit];
+        return Err(LIMIT_WINDOW.saturating_sub(now.saturating_duration_since(blocking)));
+    }
+    times.push(now);
+    Ok(())
+}
+
+/// Gives back a request that [`take`] counted at `taken`.
+fn give_back(usage: &mut UsageMap, user: Option<i64>, taken: Instant) {
+    if let Some(times) = usage.get_mut(&user)
+        && let Some(index) = times.iter().position(|&time| time == taken)
+    {
+        times.remove(index);
+    }
+}
+
+fn describe_wait(wait: Duration) -> String {
+    let minutes = wait.as_secs().div_ceil(60).max(1);
+    let (count, unit) = if minutes < 60 {
+        (minutes, "minute")
+    } else {
+        (minutes.div_ceil(60), "hour")
+    };
+    format!("{count} {unit}{}", if count == 1 { "" } else { "s" })
+}
+
 fn client() -> ApiResult<Client> {
     Client::builder()
         .redirect(redirect::Policy::none())
@@ -179,17 +230,37 @@ async fn relay(response: Response) -> ApiResult<Json<TagSuggestion>> {
 
 async fn request_impl(ctx: Ctx, body: TagSuggestionBody) -> ApiResult<Json<TagSuggestion>> {
     let settings = settings(&ctx.config)?;
-    let token = body
-        .content_token
-        .ok_or(ApiError::MissingContent(ResourceType::Post))?;
-    let (jpeg, width, height) = tokio::task::block_in_place(|| small_copy(&ctx.config, &token))?;
+    let token = body.content_token.ok_or(ApiError::MissingContent(ResourceType::Post))?;
+
+    let limit = settings.user_daily_limit;
+    let now = Instant::now();
+    take(&mut usage(), ctx.client.id, limit, now).map_err(|wait| ApiError::TagSuggestionLimitReached {
+        limit,
+        wait: describe_wait(wait),
+    })?;
+
+    let result = send(&ctx.config, settings, &token, body.source.as_deref(), body.description.as_deref()).await;
+    if result.is_err() {
+        give_back(&mut usage(), ctx.client.id, now);
+    }
+    result
+}
+
+async fn send(
+    config: &Config,
+    settings: &TagSuggestionConfig,
+    token: &UploadToken,
+    source: Option<&str>,
+    description: Option<&str>,
+) -> ApiResult<Json<TagSuggestion>> {
+    let (jpeg, width, height) = tokio::task::block_in_place(|| small_copy(config, token))?;
 
     let payload = TaggerRequest {
         image: BASE64_STANDARD.encode(jpeg),
         width,
         height,
-        source: body.source.as_deref().unwrap_or_default(),
-        description: body.description.as_deref().unwrap_or_default(),
+        source: source.unwrap_or_default(),
+        description: description.unwrap_or_default(),
     };
     let response = client()?
         .post(settings.url.clone())
@@ -207,7 +278,9 @@ async fn request_impl(ctx: Ctx, body: TagSuggestionBody) -> ApiResult<Json<TagSu
 /// token of a temporary upload. A reduced copy of it is sent to the tagging
 /// service configured for this site. Suggestions take a while, so the answer
 /// is usually `queued`; poll `GET /tag-suggestions/{id}` until the state
-/// changes. Suggested tag names may not exist on this site.
+/// changes. Suggested tag names may not exist on this site. Each user may ask
+/// a limited number of times within 24 hours; requests that fail to reach the
+/// tagging service do not count.
 #[utoipa::path(
     post,
     path = "/tag-suggestions",
@@ -221,6 +294,7 @@ async fn request_impl(ctx: Ctx, body: TagSuggestionBody) -> ApiResult<Json<TagSu
     responses(
         (status = 200, body = TagSuggestion),
         (status = 403, description = "Privileges are too low"),
+        (status = 429, description = "The user has reached their daily limit"),
         (status = 503, description = "The tagging service is not configured or did not answer"),
     ),
 )]
@@ -273,4 +347,62 @@ async fn get(ctx: Ctx, Path(id): Path<Uuid>) -> ApiResult<Json<TagSuggestion>> {
         .await
         .map_err(unreachable)?;
     relay(response).await
+}
+
+#[cfg(test)]
+mod test {
+    use super::*;
+
+    #[test]
+    fn each_user_has_their_own_limit() {
+        let mut usage = UsageMap::new();
+        let start = Instant::now();
+        assert!(take(&mut usage, Some(1), 2, start).is_ok());
+        assert!(take(&mut usage, Some(1), 2, start + Duration::from_secs(60)).is_ok());
+
+        let later = start + Duration::from_secs(120);
+        assert_eq!(take(&mut usage, Some(1), 2, later), Err(LIMIT_WINDOW - Duration::from_secs(120)));
+        assert!(take(&mut usage, Some(2), 2, later).is_ok());
+    }
+
+    #[test]
+    fn requests_stop_counting_after_the_window() {
+        let mut usage = UsageMap::new();
+        let start = Instant::now();
+        assert!(take(&mut usage, Some(1), 1, start).is_ok());
+        assert!(take(&mut usage, Some(1), 1, start + LIMIT_WINDOW - Duration::from_secs(1)).is_err());
+        assert!(take(&mut usage, Some(1), 1, start + LIMIT_WINDOW).is_ok());
+    }
+
+    #[test]
+    fn failed_requests_are_given_back() {
+        let mut usage = UsageMap::new();
+        let start = Instant::now();
+        assert!(take(&mut usage, Some(1), 1, start).is_ok());
+        give_back(&mut usage, Some(1), start);
+        assert!(take(&mut usage, Some(1), 1, start).is_ok());
+        assert!(take(&mut usage, Some(1), 1, start).is_err());
+    }
+
+    #[test]
+    fn zero_means_no_limit() {
+        let mut usage = UsageMap::new();
+        let now = Instant::now();
+        assert!((0..100).all(|_| take(&mut usage, Some(1), 0, now).is_ok()));
+    }
+
+    #[test]
+    fn waits_are_readable() {
+        assert_eq!(describe_wait(Duration::from_secs(5)), "1 minute");
+        assert_eq!(describe_wait(Duration::from_secs(150)), "3 minutes");
+        assert_eq!(describe_wait(Duration::from_secs(3600)), "1 hour");
+        assert_eq!(describe_wait(LIMIT_WINDOW), "24 hours");
+    }
+
+    #[test]
+    fn limit_defaults_to_fifty() {
+        let settings = serde_json::json!({ "url": "https://tagger.example.com/api/suggest", "token": "t" });
+        let settings: TagSuggestionConfig = serde_json::from_value(settings).unwrap();
+        assert_eq!(settings.user_daily_limit, 50);
+    }
 }

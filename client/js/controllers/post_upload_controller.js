@@ -202,7 +202,7 @@ class PostUploadController {
         }
         uploadable.suggestion = { state: "queued" };
         this._view.updateSuggestion(uploadable);
-        Post.suggestTags(uploadable.url || uploadable.file)
+        Post.suggestTags(uploadable.url || uploadable.file, uploadable.url)
             .then((response) => this._awaitSuggestion(uploadable, response, 0))
             .then((response) => this._describeSuggestion(response))
             .then(
