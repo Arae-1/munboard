@@ -71,6 +71,13 @@ post_height   = 300
 # password = # example: "groovy123"
 # from     = # example: "App <noreply@example.com>"
 
+# Adds a "Suggest tags" button to the upload page. A reduced copy of the
+# upload (at most 1568 pixels on its longest edge) is sent to this tagging
+# service, which answers with tag names for the uploader to review.
+# [tag_suggestions]
+# url   = # example: "https://tagger.example.com/api/suggest"
+# token = # the token the tagging service issued to this site
+
 # Preferences that are automatically applied to anonymous users
 [anonymous_preferences]
 tag_blacklist = []

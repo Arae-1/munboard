@@ -78,6 +78,16 @@ pub struct SmtpConfig {
     pub from: Mailbox,
 }
 
+/// Where to send content for tag suggestions.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct TagSuggestionConfig {
+    /// Endpoint of the tagging service that requests are posted to.
+    pub url: Url,
+    /// Bearer token the tagging service issued to this site.
+    pub token: SmallString,
+}
+
 #[derive(Deserialize)]
 pub struct AnonymousPreferences {
     pub tag_blacklist: Vec<SmallString>,
@@ -262,6 +272,8 @@ pub struct PublicConfig {
     pub contact_email: Option<SmallString>,
     #[serde(default)]
     pub can_send_mails: bool,
+    #[serde(default)]
+    pub can_suggest_tags: bool,
     #[schema(rename = "userNameRegex", value_type = String, format = Regex)]
     #[serde(rename(serialize = "userNameRegex"), with = "serde_regex")]
     pub username_regex: Regex,
@@ -319,6 +331,7 @@ pub struct Config {
     pub thumbnails: ThumbnailConfig,
     pub embed: EmbedConfig,
     pub smtp: Option<SmtpConfig>,
+    pub tag_suggestions: Option<TagSuggestionConfig>,
     pub anonymous_preferences: AnonymousPreferences,
     pub public_info: PublicConfig,
 }
@@ -495,6 +508,7 @@ fn create_config(config_path: Option<&str>) -> Config {
         }
     };
     config.public_info.can_send_mails = config.smtp.is_some();
+    config.public_info.can_suggest_tags = config.tag_suggestions.is_some();
     validate_embed_config(&config.embed);
     config
 }

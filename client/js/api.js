@@ -193,6 +193,10 @@ class Api extends events.EventTarget {
         return !!remoteConfig.canSendMails;
     }
 
+    canSuggestTags() {
+        return !!remoteConfig.canSuggestTags;
+    }
+
     safetyEnabled() {
         return !!remoteConfig.enableSafety;
     }
@@ -481,7 +485,9 @@ class Api extends events.EventTarget {
             .catch((error) => {
                 if (
                     error.response &&
-                    error.response.name === "MissingOrExpiredRequiredFileError"
+                    (error.response.name ===
+                        "MissingOrExpiredRequiredFileError" ||
+                        error.response.name === "InvalidUploadToken")
                 ) {
                     for (let key of Object.keys(files)) {
                         const file = files[key];

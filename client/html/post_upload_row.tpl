@@ -67,6 +67,10 @@
                 <% } %>
             </div>
 
+            <% if (ctx.canSuggestTags && ['image', 'video'].includes(ctx.uploadable.type)) { %>
+                <div class='suggested-tags'></div>
+            <% } %>
+
             <div class='messages'></div>
 
             <% if (ctx.uploadable.lookalikes.length) { %>

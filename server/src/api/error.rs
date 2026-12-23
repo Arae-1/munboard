@@ -124,6 +124,8 @@ pub enum ApiError {
     #[error("Detach or rehome this pool before this operation")]
     PoolHasRelationships,
     StdIo(#[from] std::io::Error),
+    #[error("Tag suggestions are unavailable: {0}")]
+    TagSuggestionUnavailable(String),
     TaskJoin(#[from] tokio::task::JoinError),
     #[error("A password reset link is already active. Use the existing link or wait for it to expire.")]
     ResetAlreadyRequested,
@@ -187,7 +189,7 @@ impl ApiError {
             | Self::MissingSmtpInfo
             | Self::StdIo(_)
             | Self::TaskJoin(_) => StatusCode::INTERNAL_SERVER_ERROR,
-            Self::FailedConnection(_) => StatusCode::SERVICE_UNAVAILABLE,
+            Self::FailedConnection(_) | Self::TagSuggestionUnavailable(_) => StatusCode::SERVICE_UNAVAILABLE,
             Self::FailedAuthentication(err) => match err {
                 AuthenticationError::FailedConnection(_) => StatusCode::SERVICE_UNAVAILABLE,
                 AuthenticationError::FailedQuery(_) => StatusCode::INTERNAL_SERVER_ERROR,
@@ -239,6 +241,7 @@ impl ApiError {
             Self::MissingFormData => "Missing Form Data",
             Self::MissingMetadata => "Missing Metadata",
             Self::MissingSmtpInfo => "Missing SMTP Info",
+            Self::TagSuggestionUnavailable(_) => "Tag Suggestions Unavailable",
             Self::Multipart(_) => "Multipart/Form-Data Error",
             Self::MultipartRejection(_) => "Multipart Rejection",
             Self::NegativeCustomFieldValue(_) => "Negative Custom Field Value",

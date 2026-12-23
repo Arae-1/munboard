@@ -8,6 +8,7 @@ const FileDropperControl = require("../controls/file_dropper_control.js");
 
 const template = views.getTemplate("post-upload");
 const rowTemplate = views.getTemplate("post-upload-row");
+const suggestionsTemplate = views.getTemplate("post-upload-suggestions");
 
 function _clampSimilarityThreshold(value, fallback) {
     if (value === "" || value === null || value === undefined) {
@@ -47,6 +48,7 @@ class Uploadable extends events.EventTarget {
         this.safety = "safe";
         this.flags = [];
         this.tags = [];
+        this.suggestion = null;
         this.relations = [];
         this.anonymous = !api.isLoggedIn();
         this.forceAnonymous = !api.isLoggedIn();
@@ -308,6 +310,47 @@ class PostUploadView extends events.EventTarget {
         }
     }
 
+    updateSuggestion(uploadable) {
+        const hostNode =
+            uploadable.rowNode &&
+            uploadable.rowNode.querySelector(".suggested-tags");
+        if (!hostNode) {
+            return;
+        }
+        views.replaceContent(
+            hostNode,
+            suggestionsTemplate(
+                Object.assign({}, this._ctx, { uploadable: uploadable })
+            )
+        );
+        const buttonNode = hostNode.querySelector("button.suggest-tags");
+        if (buttonNode) {
+            buttonNode.addEventListener("click", (e) => {
+                e.preventDefault();
+                if (this._uploading) {
+                    return;
+                }
+                this.dispatchEvent(
+                    new CustomEvent("suggest", {
+                        detail: { uploadable: uploadable },
+                    })
+                );
+            });
+        }
+        for (let checkboxNode of hostNode.querySelectorAll(
+            "input[name=suggested-tag]"
+        )) {
+            const tag =
+                uploadable.suggestion.tags[
+                    parseInt(checkboxNode.dataset.index)
+                ];
+            checkboxNode.checked = tag.accepted;
+            checkboxNode.addEventListener("change", (e) => {
+                tag.accepted = checkboxNode.checked;
+            });
+        }
+    }
+
     updateUploadable(uploadable) {
         uploadable.lookalikesConfirmed = true;
         this._renderRowNode(uploadable);
@@ -376,6 +419,18 @@ class PostUploadView extends events.EventTarget {
                 uploadable.relations.push(lookalike.post.id);
             }
         }
+        if (uploadable.suggestion && uploadable.suggestion.state === "done") {
+            uploadable.tags = uploadable.tags.concat(
+                uploadable.suggestion.tags
+                    .filter((tag) => tag.accepted)
+                    .map((tag) => tag.name)
+            );
+        }
+        const seen = new Set();
+        uploadable.tags = uploadable.tags.filter((name) => {
+            const key = name.toLowerCase();
+            return seen.has(key) ? false : !!seen.add(key);
+        });
     }
 
     _evtRemoveClick(e, uploadable) {
@@ -457,6 +512,7 @@ class PostUploadView extends events.EventTarget {
             .addEventListener("click", (e) =>
                 this._evtMoveClick(e, uploadable, 1)
             );
+        this.updateSuggestion(uploadable);
     }
 
     _updateThumbnailNode(uploadable) {

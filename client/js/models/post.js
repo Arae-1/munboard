@@ -249,6 +249,21 @@ class Post extends events.EventTarget {
         return returnedPromise;
     }
 
+    static suggestTags(content) {
+        return api.post(
+            uri.formatApiLink("tag-suggestions"),
+            {},
+            { content: content },
+            { noProgress: true }
+        );
+    }
+
+    static getTagSuggestion(id) {
+        const url = uri.formatApiLink("tag-suggestions", id);
+        delete api.cache[url];
+        return api.get(url, { noProgress: true });
+    }
+
     static get(id, options) {
         return api.get(uri.formatApiLink("post", id), options).then((response) => {
             return Promise.resolve(Post.fromResponse(response));

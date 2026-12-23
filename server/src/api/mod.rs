@@ -33,6 +33,7 @@ mod post;
 mod snapshot;
 mod tag;
 mod tag_category;
+mod tag_suggestion;
 mod upload;
 mod user;
 mod user_token;
@@ -50,6 +51,7 @@ pub fn routes(state: AppState) -> OpenApiRouter {
         .merge(snapshot::routes())
         .merge(tag::routes())
         .merge(tag_category::routes())
+        .merge(tag_suggestion::routes(&state.config))
         .merge(upload::routes(&state.config))
         .merge(user::routes(&state.config))
         .merge(user_token::routes())
